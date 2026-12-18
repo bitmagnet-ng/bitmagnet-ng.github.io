@@ -1,0 +1,1608 @@
+# bitmagnet-ng — Complete Documentation
+
+> Self-hosted BitTorrent indexer, dual-stack DHT crawler, content classifier, and torrent search engine with Web UI, GraphQL API, Torznab, Prowlarr, and Servarr stack integration.
+
+Repository: https://github.com/bitmagnet-ng/bitmagnet-ng
+Documentation: https://bitmagnet-ng.github.io/
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/ | Markdown: https://bitmagnet-ng.github.io/index.md -->
+# bitmagnet-ng
+> Self-hosted BitTorrent indexer, dual-stack DHT crawler, content classifier, and torrent search engine with Web UI, GraphQL API, Torznab, Prowlarr, and Servarr stack integration.
+
+# bitmagnet-ng
+
+Self-hosted BitTorrent indexer and DHT crawler
+
+A community-maintained, drop-in continuation of bitmagnet with content classification, Web UI, GraphQL API, Torznab, Prowlarr, RSS, and BitTorrent client integrations.
+
+## Key Features
+
+- **Hardened DHT Crawler:** Dual-stack IPv4/IPv6 DHT crawling, configurable rate limits, outgoing connection caps, dead-node pruning, and database size controls.
+- **Multi-Source Ingestion:** Index from DHT, bi-directional Prowlarr crawling, built-in RSS feed polling, or the structured /import API with async metadata fetch.
+- **Extensible Classifier:** YAML/CEL rule engine with pre-persistence scam blocking, TMDB/OMDb/ThePornDB/MatchLab metadata, webhooks, and optional OpenAI/Ollama LLM fallback.
+- **Search, Feeds & Auth:** Full-text and field-scoped search, numeric range filters, saved searches with custom RSS/Torznab feeds, bulk actions, and built-in or reverse-proxy auth.
+- **Servarr & Client Integrations:** Torznab endpoint for Prowlarr, Sonarr, and Radarr with season-pack prioritization, plus direct send-to-client support for qBittorrent and Transmission.
+- **Drop-In Compatible:** Keeps the bitmagnet binary name, CLI flags, environment variables, XDG config paths, HTTP endpoints, and forward-compatible PostgreSQL migrations.
+
+## Drop-in continuation of bitmagnet
+
+**bitmagnet-ng** consolidates stalled community pull requests, stability and performance fixes from downstream forks, and unimplemented upstream roadmap features while remaining a drop-in replacement for existing `bitmagnet` deployments and PostgreSQL databases.
+
+To migrate an existing Docker Compose deployment from upstream `bitmagnet`, back up your PostgreSQL database and switch the container image:
+
+```yaml
+services:
+  bitmagnet:
+    image: ghcr.io/bitmagnet-ng/bitmagnet-ng:latest
+```
+
+## How the DHT crawler works
+
+Enabling DHT in a BitTorrent client allows finding peers announcing an infohash to the Distributed Hash Table rather than a centralized tracker. **bitmagnet-ng** crawls that DHT network directly, discovers infohashes, fetches torrent metadata via BEP 9, scrapes approximate seeder/leecher counts via BEP 33, runs pre-persistence filtering and content classification, and indexes results into PostgreSQL.
+
+This allows **bitmagnet-ng** to operate as a self-contained BitTorrent indexer without depending on external public trackers, while also supporting active ingestion from Prowlarr, RSS feeds, and bulk imports.
+
+## Attribution & License
+
+`bitmagnet-ng` is derived from [bitmagnet-io/bitmagnet](https://github.com/bitmagnet-io/bitmagnet) and remains licensed under the [MIT License](https://github.com/bitmagnet-ng/bitmagnet-ng/blob/main/LICENSE). All original copyright notices and contributor attributions are preserved.
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/setup/authentication | Markdown: https://bitmagnet-ng.github.io/setup/authentication.md -->
+# Authentication & Access Control
+> Built-in users, API keys, RBAC roles, and reverse-proxy header authentication in bitmagnet-ng
+
+# Authentication & Access Control
+
+**bitmagnet-ng** includes optional built-in authentication with role-based access control (`read_only` and `admin`), user-scoped API keys for Torznab/GraphQL/import clients, and reverse-proxy header authentication for SSO providers such as Authelia, Authentik, or Traefik ForwardAuth.
+
+Authentication is disabled by default (`auth.enabled: false`) to preserve drop-in compatibility with existing local deployments.
+
+## Enabling Built-In Authentication
+
+Configure `auth.*` in `config.yml` or via environment variables:
+
+```yaml
+auth:
+  enabled: true
+  jwt_secret: replace-with-a-long-random-secret
+  token_duration: 168h
+  allow_anonymous_read: false
+  initial_admin_username: admin
+  initial_admin_password: change-me
+```
+
+Key options:
+
+- `auth.enabled` (default: `false`): Enables authentication across the Web UI, GraphQL API, Torznab, `/import`, and `/feeds`.
+- `auth.jwt_secret`: HMAC signing secret for session tokens. Always set a persistent random secret in production so sessions survive restarts.
+- `auth.token_duration` (default: `168h`): Lifetime of issued JWT session tokens.
+- `auth.allow_anonymous_read` (default: `false`): When `true`, unauthenticated requests may perform read-only queries while mutations and admin actions still require authentication.
+- `auth.initial_admin_username` / `auth.initial_admin_password`: Bootstraps an initial admin account on startup when no users exist yet. If left unset, the Web UI prompts you to create the initial admin user on first visit.
+
+## Session Storage & Token Revocation
+
+When signing in via the Web UI, the issued HS256 JWT is stored in browser `localStorage` and sent as `Authorization: Bearer <token>`.
+
+Previously issued JWTs are invalidated immediately in the following events:
+
+- **Sign out (`POST /auth/logout`):** The Web UI calls `POST /auth/logout` with the active bearer token before clearing local storage, revoking that token's unique `jti` on the server until expiration.
+- **Password change / admin password reset:** Updating a user's password advances `updated_at` and invalidates all earlier JWTs for that user.
+- **Role change or account disable/deletion:** Disabling or changing a user's role immediately invalidates prior tokens on the next authenticated request.
+
+For stateless headless integrations (Prowlarr, Sonarr, Radarr, `/import`), use revocable scoped **API Keys** rather than short-lived login JWTs.
+
+## Roles & Permissions
+
+- **`read_only`**: Can browse/search torrents, view files and details, and use read-only API/Torznab endpoints.
+- **`admin`**: Full access, including deleting/reprocessing/tagging torrents, managing saved searches, RSS feeds, Prowlarr sync, BitTorrent client actions, bulk operations, and managing users and API keys.
+
+## Managing Users & API Keys via CLI
+
+Use `bitmagnet auth` subcommands to manage accounts directly from the command line:
+
+```sh
+# Create a user
+bitmagnet auth create-user --username alice --password secret --role read_only
+
+# List users
+bitmagnet auth list-users
+
+# Update a user's password or role
+bitmagnet auth set-password --username alice --password new-secret
+bitmagnet auth set-role --username alice --role admin
+
+# Create an API key for Torznab / scripts
+bitmagnet auth create-api-key --username alice --name prowlarr
+
+# Delete a user
+bitmagnet auth delete-user --username alice
+```
+
+Users and API keys can also be managed from the Web UI when signed in as an admin.
+
+## Using API Keys
+
+API keys authenticate headless clients (Prowlarr, Sonarr, Radarr, `/import` scripts, and GraphQL clients):
+
+- **HTTP Header:** `X-Api-Key: <key>` or `Authorization: Bearer <key>`
+- **Torznab / Feeds query parameter:** `?apikey=<key>` (standard for Prowlarr/Sonarr/Radarr)
+
+## Reverse-Proxy Header Authentication
+
+If you already terminate authentication in a reverse proxy (Authelia, Authentik, Caddy, Nginx, Traefik), you can delegate user identity to trusted proxy headers:
+
+```yaml
+auth:
+  enabled: true
+  proxy:
+    enabled: true
+    trusted_proxies:
+      - 127.0.0.1/32
+      - 172.18.0.0/16
+    user_header: Remote-User
+    groups_header: Remote-Groups
+    role_header: Remote-Role
+    default_role: read_only
+    admin_users:
+      - harry
+    admin_groups:
+      - admins
+    auto_provision: true
+```
+
+::: warning Always restrict `trusted_proxies`
+Only requests arriving from CIDRs listed in `auth.proxy.trusted_proxies` have their proxy headers honored. Never trust proxy headers from untrusted networks or open ports.
+:::
+
+Proxy options:
+
+- `auth.proxy.user_header` (default: `Remote-User`): Header supplying the authenticated username.
+- `auth.proxy.groups_header` / `auth.proxy.role_header`: Optional headers used to determine role assignment.
+- `auth.proxy.admin_users` / `auth.proxy.admin_groups`: Usernames or groups granted the `admin` role.
+- `auth.proxy.default_role` (default: `read_only`): Role assigned when a user does not match admin criteria.
+- `auth.proxy.auto_provision` (default: `false`): Automatically create local user records for newly seen proxy-authenticated users.
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/setup/configuration | Markdown: https://bitmagnet-ng.github.io/setup/configuration.md -->
+# Configuration
+> Configuration options, precedence, networking, and metadata providers for bitmagnet-ng
+
+# Configuration
+
+**bitmagnet-ng** exposes comprehensive configuration through YAML files and environment variables while keeping sensible defaults so the example Docker Compose setup works out of the box.
+
+To inspect every available configuration key, its type, current value, default, and source:
+
+```sh
+bitmagnet config show
+```
+
+::: tip Running CLI commands in Docker
+If you are using the Docker Compose setup, prefix CLI commands with `docker exec -it bitmagnet`, for example `docker exec -it bitmagnet bitmagnet config show`.
+:::
+
+## Specifying Configuration Values
+
+Configuration paths are dot-delimited. In YAML (`config.yml`), each dot represents a nesting level:
+
+```yaml
+log:
+  json: true
+tmdb:
+  api_key: my-api-key
+  language: en-US
+http_server:
+  base_path: /bitmagnet
+  cors:
+    allowed_origins:
+      - https://example.com
+```
+
+With environment variables, uppercase the path and replace dots with underscores:
+
+```sh
+LOG_JSON=true \
+TMDB_API_KEY=my-api-key \
+HTTP_SERVER_BASE_PATH=/bitmagnet \
+HTTP_SERVER_CORS_ALLOWED_ORIGINS=https://example.com \
+  bitmagnet config show
+```
+
+::: warning Complex configuration types
+Environment variables support scalar values (strings, numbers, booleans) and comma-separated slices. For maps and structured arrays (such as `torznab.profiles` or custom `classifier.keywords`), use `config.yml`. **bitmagnet-ng** exits on startup if a provided configuration value cannot be parsed.
+:::
+
+## Configuration Precedence
+
+Configuration values are loaded in the following order (highest precedence first):
+
+1. Environment variables
+2. Comma-separated config file paths in `EXTRA_CONFIG_FILES`
+3. `config.yml` in the current working directory
+4. `config.yml` in the user's [XDG config directory](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html) (for example `~/.config/bitmagnet/config.yml` on Linux or `~/Library/Application Support/bitmagnet/config.yml` on macOS)
+5. Built-in default values
+
+## Key Configuration Sections
+
+### PostgreSQL (`postgres.*`)
+
+- `postgres.host`, `postgres.port`, `postgres.name`, `postgres.user`, `postgres.password` (defaults: `localhost`, `5432`, `bitmagnet`, `postgres`, empty)
+- `postgres.dsn`: Full PostgreSQL connection string; when set, overrides all other `postgres.*` options
+- `postgres.max_conns` / `postgres.min_conns` (defaults: `25` / `2`): Connection pool sizing
+- `postgres.ssl_mode`, `postgres.ssl_cert_path`, `postgres.ssl_key_path`, `postgres.ssl_root_cert_path`: TLS configuration
+- `postgres.statement_timeout`: Optional per-statement timeout
+
+### HTTP Server & Reverse Proxy (`http_server.*`)
+
+- `http_server.local_address` (default: `:3333`): Bind address and port
+- `http_server.base_path` (default: empty): Subpath prefix when hosting behind a reverse proxy (for example `/bitmagnet` serves the UI at `/bitmagnet/webui/` and rewrites `<base href>` automatically)
+- `http_server.security_headers` (default: `true`): Adds defensive response headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`)
+- `http_server.cors.*`: Cross-origin defaults allow `*` without credentials and restrict preflight headers to `Authorization`, `Content-Type`, `Accept`, and `X-Api-Key`. Restrict `http_server.cors.allowed_origins` when exposing directly to untrusted origins.
+- `http_server.options` (default: `["*"]`): Enabled HTTP components (`cors`, `feeds`, `graphql`, `import`, `prometheus`, `torznab`, `status`, `webui`). `pprof` is opt-in and excluded from `"*"`; add `"pprof"` explicitly (for example `HTTP_SERVER_OPTIONS=*,pprof`) to enable `/debug/pprof/*`, or prefix any option with `"-"` (for example `["*", "-prometheus"]`) to disable it.
+
+### DHT Crawler, Networking & Disk Limits (`dht_crawler.*`, `dht_server.*`, `metainfo_requester.*`)
+
+- `dht_server.addr` (default: `0.0.0.0`) & `dht_server.port` (default: `3334`): UDP/TCP bind address and port. Dual-stack IPv6 is supported (for example `dht_server.addr: "::"`).
+- `dht_server.rate_limit.*`: Configurable DHT packet rate limiting (`window_size`, `burst`, `size`, `ttl`)
+- `metainfo_requester.max_concurrent_requests` (default: `256`) & `metainfo_requester.request_timeout` (default: `6s`): Bounds concurrent outgoing BEP 9 metadata connections
+- `dht_crawler.scaling_factor` (default: `10`): Multiplier for crawler pipeline concurrency and channel buffers
+- `dht_crawler.save_files_threshold` (default: `100`): Maximum number of file entries persisted per torrent
+- `dht_crawler.save_pieces` (default: `false`): Whether to persist raw torrent piece hashes
+- `dht_crawler.pre_classify_enabled` (default: `true`): Enables pre-persistence classification and malware/size-bait blocking before writing to PostgreSQL
+- `dht_crawler.db_size_limit` (default: `0`, disabled): Database size cap in bytes; when exceeded, pauses DHT crawling (checked every `dht_crawler.db_size_check_interval`, default `1m`)
+- `dht_crawler.db_prune_on_limit` (default: `false`) & `dht_crawler.db_prune_batch_size` (default: `1000`): Optionally prune old/unclassified torrents when the database size limit is reached
+- `dht_crawler.peer_refresh_enabled` (default: `false`): Opt-in background loop that periodically re-scrapes stale DHT torrent peer counts (`peer_refresh_interval` default `5m`, `peer_refresh_batch_size` default/cap `25`, `peer_refresh_stale_after` default `168h`)
+- `dht_crawler.peer_refresh_reprocess_on_change` (default: `false`): When enabled alongside `peer_refresh_enabled`, queues lightweight classifier reprocessing (`apis_enabled: false`) whenever a torrent's peer liveness or seeders validity changes
+
+### Logging (`log.*`)
+
+- `log.level` (default: `info`): Log verbosity (`debug`, `info`, `warn`, `error`)
+- `log.development` (default: `false`): Enables stack traces and developer-friendly output
+- `log.json` (default: `false`): Emit structured JSON logs
+- `log.file_rotator.*`: Optional rotating log file output for forwarding to log aggregators
+
+### Metadata Providers (`tmdb.*`, `omdb.*`, `theporndb.*`, `matchlab.*`)
+
+- `tmdb.enabled` (default: `true`), `tmdb.api_key`, `tmdb.language` (optional BCP-47/ISO locale for localized TMDB titles/metadata), `tmdb.rate_limit`
+- `omdb.enabled` (default: `false`), `omdb.api_key`: Optional OMDb enrichment for movies and TV shows
+- `theporndb.enabled` (default: `false`), `theporndb.api_key`: Optional ThePornDB enrichment for adult releases
+- `matchlab.enabled` (default: `false`), `matchlab.api_key`: Optional MatchLab metadata provider
+
+### Other Subsystems
+
+- **Authentication:** `auth.*` and `auth.proxy.*` — see [Authentication & Access Control](/setup/authentication)
+- **Classifier, External Sidecars, Webhooks & LLM:** `classifier.*`, `classifier.external.*`, `classifier.webhook.*`, `classifier.llm.*` — see [Classifier & Metadata](/guides/classifier)
+- **Prowlarr & RSS Ingestion:** `prowlarr.*`, `rss.*` — see [Ingestion: Prowlarr, RSS & Import](/guides/ingestion)
+- **BitTorrent Clients & Torznab:** `bittorrent.qbittorrent.*`, `bittorrent.transmission.*`, `torznab.*` — see [Servarr & BitTorrent Clients](/guides/servarr-integration)
+
+## VPN Configuration
+
+Running **bitmagnet-ng** behind a VPN is recommended whenever the DHT crawler is enabled. For Docker deployments, [Gluetun](https://github.com/qdm12/gluetun-wiki) works well; see [docker-compose.yml](https://github.com/bitmagnet-ng/bitmagnet-ng/blob/main/docker-compose.yml) for an example Gluetun configuration.
+
+## Obtaining a Personal TMDB API Key
+
+::: info Why configure your own TMDB API key?
+**bitmagnet-ng** queries [the TMDB API](https://developer.themoviedb.org/docs) to enrich movies and TV shows. Without a personal key, requests fall back to a shared default key limited to 1 request/second, which bottlenecks bulk imports and classification queues.
+:::
+
+Registering for a personal TMDB API key is free at [themoviedb.org](https://www.themoviedb.org/). Once you set `tmdb.api_key` (or `TMDB_API_KEY`), the default rate limit increases to 20 requests/second.
+
+If you do not want external TMDB lookups (or if TMDB is blocked in your region), set `tmdb.enabled: false` (or `TMDB_ENABLED=false`).
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/setup/installation | Markdown: https://bitmagnet-ng.github.io/setup/installation.md -->
+# Installation
+> Install bitmagnet-ng with Docker Compose, PostgreSQL 16 or 17, prebuilt release binaries, or source builds, and migrate from upstream bitmagnet.
+
+# Installation
+
+## Docker Compose
+
+The fastest way to run **bitmagnet-ng** is with [Docker Compose](https://docs.docker.com/compose/). The minimal configuration below starts **bitmagnet-ng** with PostgreSQL 16. For a fuller example including VPN routing (Gluetun) and observability services, see [docker-compose.yml in the GitHub repository](https://github.com/bitmagnet-ng/bitmagnet-ng/blob/main/docker-compose.yml).
+
+```yaml
+services:
+  bitmagnet:
+    image: ghcr.io/bitmagnet-ng/bitmagnet-ng:latest
+    container_name: bitmagnet
+    ports:
+      # API and Web UI port:
+      - "3333:3333"
+      # BitTorrent / DHT ports:
+      - "3334:3334/tcp"
+      - "3334:3334/udp"
+    restart: unless-stopped
+    environment:
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PASSWORD=postgres
+      # - TMDB_API_KEY=your_api_key
+    volumes:
+      - ./config:/root/.config/bitmagnet
+    command:
+      - worker
+      - run
+      - --keys=http_server
+      - --keys=queue_server
+      # disable the next line to run without the DHT crawler
+      - --keys=dht_crawler
+      # optional additional ingestion workers:
+      # - --keys=rss_poller
+      # - --keys=prowlarr_crawler
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: bitmagnet-postgres
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    # ports:
+    #   - "5432:5432"
+    restart: unless-stopped
+    stop_grace_period: 1m30s
+    environment:
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=bitmagnet
+      - PGUSER=postgres
+    shm_size: 1g
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready
+      start_period: 20s
+      interval: 10s
+```
+
+After running `docker compose up -d`, open the Web UI at `http://localhost:3333`. The DHT crawler starts immediately and discovered torrents begin appearing after initial queue processing.
+
+::: tip Optional non-root Docker execution
+To preserve drop-in compatibility with existing `./config:/root/.config/bitmagnet` bind mounts, the container defaults to `root`. You can opt into non-root execution (UID/GID `1000`) by setting `user: "1000:1000"`, `HOME=/home/bitmagnet`, and mounting `./config:/home/bitmagnet/.config/bitmagnet`.
+:::
+
+To upgrade an existing Docker deployment:
+
+```sh
+docker compose down bitmagnet
+docker pull ghcr.io/bitmagnet-ng/bitmagnet-ng:latest
+docker compose up -d bitmagnet
+```
+
+## Drop-In Migration from Upstream bitmagnet
+
+**bitmagnet-ng** preserves drop-in compatibility with upstream `bitmagnet` (`v0.10.x`). See the [Compatibility & Support Policy](/reference/compatibility) for full `1.x` stability guarantees:
+
+- Same binary name (`bitmagnet`), CLI flags, environment variables, and XDG config paths (`~/.config/bitmagnet`)
+- Same HTTP endpoints (`/webui`, `/graphql`, `/torznab`, `/feeds`, `/import`, `/metrics`, `/status`, `/auth/logout`)
+- Forward-compatible PostgreSQL migrations on PostgreSQL 16 and 17 (new migrations apply automatically on startup)
+
+Before upgrading from upstream `bitmagnet`, take a database backup (see [Backup, Export & Restore](/guides/backup-restore-merge)), then replace the image reference with `ghcr.io/bitmagnet-ng/bitmagnet-ng:latest`. For a full step-by-step walkthrough and feature comparison, see [Migrating from bitmagnet](/setup/migrating-from-bitmagnet).
+
+## Native Installation (Release Binaries & Building from Source)
+
+Prebuilt release archives (`linux`, `darwin`, `windows`, `freebsd` across `amd64`/`arm64`) and Linux packages (`deb`, `rpm`, `apk`, `archlinux`) with the embedded Web UI are published on [GitHub Releases](https://github.com/bitmagnet-ng/bitmagnet-ng/releases).
+
+To build from source with the embedded React Web UI (`webui/dist/` is generated at build time, so a plain `go install` omits the Web UI assets):
+
+```sh
+git clone https://github.com/bitmagnet-ng/bitmagnet-ng.git
+cd bitmagnet-ng
+cd webui && bun install --frozen-lockfile && bun run build && cd ..
+go build -o bitmagnet .
+```
+
+When running natively, ensure a PostgreSQL instance is running and configured as described in [Configuration](/setup/configuration).
+
+## Running the CLI
+
+The `bitmagnet` binary is the entrypoint for both server workers and administrative commands:
+
+- **Docker Compose:** `docker exec -it bitmagnet bitmagnet <command>`
+- **Native installation:** `bitmagnet <command>`
+
+Throughout these docs, CLI examples use `bitmagnet` for brevity:
+
+```sh
+bitmagnet --help
+```
+
+## Starting Workers
+
+**bitmagnet-ng** runs modular worker processes that can be started together or individually:
+
+```sh
+# Start all configured workers:
+bitmagnet worker run --all
+
+# Or start specific workers:
+bitmagnet worker run --keys=http_server,queue_server,dht_crawler,rss_poller,prowlarr_crawler
+```
+
+Available worker keys:
+
+- `http_server`: Web UI, GraphQL API, Torznab, `/feeds`, `/import`, `/metrics`, and `/status`
+- `queue_server`: Background job processor (classification, metadata fetching, peer refresh, reprocessing)
+- `dht_crawler`: DHT node routing, infohash crawling, BEP 9 metadata fetching, and BEP 33 scraping
+- `rss_poller`: Polls configured RSS/Atom feeds (enabled by default when started)
+- `prowlarr_crawler`: Periodically crawls indexers configured in Prowlarr (inactive unless `prowlarr.enabled=true` with URL and API key)
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/setup/migrating-from-bitmagnet | Markdown: https://bitmagnet-ng.github.io/setup/migrating-from-bitmagnet.md -->
+# Migrating from bitmagnet to bitmagnet-ng
+> Step-by-step drop-in migration guide from upstream bitmagnet-io/bitmagnet to bitmagnet-ng, including Docker Compose upgrades, PostgreSQL compatibility, and key improvements.
+
+# Migrating from bitmagnet to bitmagnet-ng
+
+**bitmagnet-ng** is a community-maintained, drop-in continuation of [bitmagnet-io/bitmagnet](https://github.com/bitmagnet-io/bitmagnet). It preserves the `bitmagnet` binary name, CLI flags, environment variables, configuration paths (`~/.config/bitmagnet`), HTTP endpoints (`/webui`, `/graphql`, `/torznab`, `/feeds`, `/import`, `/metrics`, `/status`), and forward-compatible PostgreSQL migrations from upstream `v0.10.x`.
+
+## What Changes Compared to Upstream bitmagnet
+
+| Area                     | Upstream `bitmagnet` (`v0.10.x`)                          | `bitmagnet-ng`                                                                                                                                                       |
+| ------------------------ | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Container Image**      | `ghcr.io/bitmagnet-io/bitmagnet`                          | `ghcr.io/bitmagnet-ng/bitmagnet-ng`                                                                                                                                  |
+| **DHT & Networking**     | IPv4 DHT only; no outgoing metadata cap                   | Dual-stack IPv4/IPv6 DHT, IPv4-in-IPv6 unmapping, rate limits, failed-peer cache, rotating bloom filters, DB size limits                                             |
+| **Database & Queue**     | Larger `torrent_files` PK; occasional queue lock timeouts | Compact `(info_hash, index)` `torrent_files` PK, padding-file exclusion, lock-safe stale-job reclamation, PostgreSQL 16 & 17 tested                                  |
+| **Web UI**               | Legacy Angular frontend                                   | Rewritten React 19 + TypeScript + Tailwind CSS v4 interface with 15 locales                                                                                          |
+| **Search & Auth**        | Basic text search; no built-in auth                       | Numeric range filters, matched-file search, saved searches + custom feeds, bulk actions, built-in RBAC/API keys & `Remote-User` header auth                          |
+| **Ingestion**            | Passive DHT + basic `/import`                             | DHT + bi-directional Prowlarr crawler + built-in RSS feed poller + schema-validated `/import` batches + incremental `export`/`restore`                               |
+| **Classifier & Clients** | YAML/CEL rules + TMDB                                     | Pre-persistence scam/bait blocking, CJK/anime parsing, OMDb/ThePornDB/MatchLab, webhooks, opt-in OpenAI/Ollama LLM fallback, qBittorrent/Transmission send-to-client |
+
+## Before You Upgrade
+
+1. **Verify PostgreSQL version:** **bitmagnet-ng** supports **PostgreSQL 16** and **PostgreSQL 17** (see [Compatibility & Support Policy](/reference/compatibility)). If your existing instance runs an older PostgreSQL major version, upgrade PostgreSQL first.
+2. **Back up your database:** Take a `pg_dump` snapshot or export your data before switching images. See [Backup, Export & Restore](/guides/backup-restore-merge).
+
+```sh
+docker compose exec postgres pg_dump -U postgres bitmagnet > bitmagnet-backup.sql
+```
+
+## Step-by-Step Migration (Docker Compose)
+
+1. Stop the running `bitmagnet` container (leave `postgres` running or stop both cleanly):
+
+```sh
+docker compose stop bitmagnet
+```
+
+2. Update the image in your `compose.yaml` from `ghcr.io/bitmagnet-io/bitmagnet` to `ghcr.io/bitmagnet-ng/bitmagnet-ng:latest`:
+
+```yaml
+services:
+  bitmagnet:
+    image: ghcr.io/bitmagnet-ng/bitmagnet-ng:latest
+```
+
+3. Pull the new image and start **bitmagnet-ng**:
+
+```sh
+docker compose pull bitmagnet
+docker compose up -d bitmagnet
+```
+
+4. Check container logs to confirm forward-only PostgreSQL migrations applied cleanly and workers started:
+
+```sh
+docker compose logs -f bitmagnet
+```
+
+Your existing `./config:/root/.config/bitmagnet` bind mount, environment variables, `classifier.yml`, Prowlarr/Sonarr/Radarr Torznab URLs, and indexed torrents remain intact.
+
+## Migrating Native Binary Deployments
+
+Download the latest release archive or Linux package (`deb`, `rpm`, `apk`, `archlinux`) from [GitHub Releases](https://github.com/bitmagnet-ng/bitmagnet-ng/releases) and replace your existing `bitmagnet` binary.
+
+Because the binary name, XDG paths (`~/.config/bitmagnet`, `~/.local/share/bitmagnet`), and CLI subcommands (`worker run`, `reprocess`, `config show`) are unchanged, existing systemd units and scripts continue working without flag changes.
+
+## Next Steps After Upgrading
+
+- Review [Authentication & Access Control](/setup/authentication) if you expose **bitmagnet-ng** on a LAN or reverse proxy.
+- Explore [Ingestion: Prowlarr, RSS & Import](/guides/ingestion) to index active feeds alongside passive DHT crawling.
+- Configure [Servarr & BitTorrent Clients](/guides/servarr-integration) for season-pack prioritization (`packs_first`) and direct qBittorrent/Transmission integration.
+- Optionally run [Reprocess & Reclassify](/guides/reprocess-reclassify) on existing `unknown` torrents if you enable new metadata providers or the LLM fallback classifier.
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/guides/backup-restore-merge | Markdown: https://bitmagnet-ng.github.io/guides/backup-restore-merge.md -->
+# Backup, Export & Restore
+> Incremental NDJSON export/restore and PostgreSQL pg_dump backup, restore, and merge for bitmagnet-ng
+
+# Backup, Export & Restore
+
+**bitmagnet-ng** supports two ways to back up, migrate, or merge torrent catalogs:
+
+1. **Built-in incremental NDJSON `export` / `restore` CLI** (recommended for cross-instance sync, incremental backups, and selective restores)
+2. **PostgreSQL `pg_dump` / `psql`** (for low-level SQL backups and full database snapshots)
+
+---
+
+## Incremental Export & Restore CLI (Recommended)
+
+### Exporting the Catalog
+
+`bitmagnet export` streams torrents, files, sources, tags, and (by default) `torrent_contents` classification records as NDJSON:
+
+```sh
+# Full gzipped export
+bitmagnet export --output catalog.ndjson.gz
+
+# Incremental export using a watermark file (tracks the last exported timestamp automatically)
+bitmagnet export --output incremental.ndjson.gz --watermarkFile ./export.watermark
+
+# Export records updated since an explicit RFC3339 timestamp
+bitmagnet export --since 2026-01-01T00:00:00Z --output delta.ndjson.gz
+```
+
+Useful flags:
+
+- `--output, -o`: Output path (defaults to stdout; `.gz` enables gzip automatically)
+- `--since`: Export records updated at or after this RFC3339 timestamp
+- `--watermarkFile`: Reads previous watermark when `--since` is omitted and updates it after a successful export
+- `--gzip`: Force gzip compression (useful when writing to stdout)
+- `--includeContents` (default: `true`): Include `torrent_contents` classification rows
+- `--includePieces` (default: `false`): Include raw `torrent_pieces` binary data
+- `--batchSize` (default: `200`): Cursor batch size
+
+### Restoring or Merging an Export
+
+`bitmagnet restore` upserts records cleanly into any target **bitmagnet-ng** instance and automatically detects gzip compression:
+
+```sh
+# Restore or merge from an export archive
+bitmagnet restore --input catalog.ndjson.gz
+
+# Restore and re-queue imported torrents for reclassification
+bitmagnet restore --input catalog.ndjson.gz --reclassify
+
+# Skip classification rows if you only want raw torrent metadata
+bitmagnet restore --input catalog.ndjson.gz --skipContents
+```
+
+---
+
+## PostgreSQL `pg_dump` & `psql`
+
+For a full SQL-level snapshot (recommended before major PostgreSQL or schema upgrades), use `pg_dump`:
+
+::: warning Matching versions for data-only SQL dumps
+When importing a data-only `pg_dump` into another instance, ensure both instances run the same **bitmagnet-ng** version so table schemas match.
+:::
+
+```sh
+pg_dump \
+  --column-inserts \
+  --data-only \
+  --on-conflict-do-nothing \
+  --rows-per-insert=1000 \
+  --table=metadata_sources \
+  --table=content \
+  --table=content_attributes \
+  --table=content_collections \
+  --table=content_collections_content \
+  --table=torrent_sources \
+  --table=torrents \
+  --table=torrent_files \
+  --table=torrent_hints \
+  --table=torrent_contents \
+  --table=torrent_tags \
+  --table=torrents_torrent_sources \
+  --table=key_values \
+  bitmagnet \
+  > backup.sql
+```
+
+Restore or merge into a target database (after migrations have run):
+
+```sh
+psql bitmagnet < backup.sql
+```
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/guides/classifier | Markdown: https://bitmagnet-ng.github.io/guides/classifier.md -->
+# Classifier & Metadata
+> Configure YAML/CEL torrent classification rules, scam blocking, TMDB/OMDb/ThePornDB/MatchLab metadata, webhooks, and OpenAI/Ollama LLM fallback.
+
+# Classifier & Metadata
+
+After a torrent is discovered by the DHT crawler, Prowlarr, RSS, or `/import`, the classifier determines its content type, extracts video/release attributes, attaches metadata from local and external providers, applies custom tags, or rejects unwanted releases.
+
+## Pre-Persistence Filtering & Bait Blocking
+
+When `dht_crawler.pre_classify_enabled` is enabled (the default), **bitmagnet-ng** evaluates discovered torrents **before** persisting them to PostgreSQL:
+
+- Drops deceptive executable-dominant releases (`deceptive`) and fake size-bait scams (`claimedSizeBait`)
+- Feeds rejected infohashes into the blocking manager so they are not repeatedly re-fetched or stored
+- Prevents unwanted bloat from entering the database and job queue in the first place
+
+## YAML/CEL Classifier DSL
+
+The classifier is declared in YAML using [CEL (Common Expression Language)](https://cel.dev/) expressions. **bitmagnet-ng** ships with a [core classifier](https://github.com/bitmagnet-ng/bitmagnet-ng/blob/main/internal/classifier/classifier.core.yml) that you can extend or override.
+
+### Source Precedence
+
+Classifier sources are loaded and merged in order:
+
+1. Built-in [core classifier](https://github.com/bitmagnet-ng/bitmagnet-ng/blob/main/internal/classifier/classifier.core.yml)
+2. `classifier.yml` in the user's XDG config directory (e.g. `~/.config/bitmagnet/classifier.yml`)
+3. `classifier.yml` in the current working directory
+4. Inline classifier overrides in `config.yml` / environment variables
+
+Inspect the effective merged classifier with:
+
+```sh
+bitmagnet classifier show
+```
+
+### JSON Schema
+
+A [JSON Schema for the classifier](https://bitmagnet-ng.github.io/schemas/classifier-1.0.json) is published for editor validation:
+
+```yaml
+$schema: https://bitmagnet-ng.github.io/schemas/classifier-1.0.json
+```
+
+(The compatibility aliases `https://bitmagnet-ng.github.io/schemas/classifier-0.1.json` and `https://bitmagnet.io/schemas/classifier-0.1.json` remain published and accepted.)
+
+You can also print the schema directly via CLI:
+
+```sh
+bitmagnet classifier schema --format json
+```
+
+## Workflows, Actions & Conditions
+
+A **workflow** is an ordered list of **actions** executed on each torrent (`default` unless overridden by `classifier.workflow`). Core built-in actions include:
+
+- `set_content_type`, `add_tag`, `delete`, `unmatched`
+- `if_else`, `find_match`, `run_workflow`
+- `parse_video_content`, `parse_date`
+- `attach_local_content_by_id`, `attach_local_content_by_search`
+- `attach_tmdb_content_by_id`, `attach_tmdb_content_by_search`
+- `attach_omdb_content_by_id`, `attach_omdb_content_by_search`
+- `attach_theporndb_content_by_search`
+- `attach_matchlab_content_by_search`
+- `webhook` — invoke an external HTTP classifier/enricher service
+- `classify_external` — invoke one or more pluggable batched external HTTP classifiers (e.g. Armiger or custom sidecars)
+- `classify_llm` — invoke an OpenAI-compatible or Ollama LLM fallback
+
+### CEL Environment
+
+Conditions evaluate CEL expressions (or boolean combinators `and`, `or`, `not`) with these variables:
+
+- `torrent`: Current torrent (`bitmagnet.Torrent` protobuf — see [bitmagnet.proto](https://github.com/bitmagnet-ng/bitmagnet-ng/blob/main/internal/protobuf/bitmagnet.proto))
+- `result`: Current classification result (`bitmagnet.Classification`)
+- `keywords`: Map of keyword lists compiled to boundary-aware regexes
+- `extensions`: Map of file extension lists
+- `contentType` / `fileType`: Content and file type enums
+- `flags`: Map of configured workflow flags
+- `kb`, `mb`, `gb`: Byte-size constants
+
+## Additional Metadata Providers
+
+Beyond TMDB (which supports `tmdb.language` and alternative-title matching), **bitmagnet-ng** supports optional metadata providers that are disabled by default and enabled via `config.yml` or environment variables:
+
+```yaml
+omdb:
+  enabled: true
+  api_key: your-omdb-key
+
+theporndb:
+  enabled: true
+  api_key: your-tpdb-key
+
+matchlab:
+  enabled: true
+  api_key: your-matchlab-key
+```
+
+When enabled, the core classifier workflow automatically uses OMDb, MatchLab, and ThePornDB alongside local search and TMDB.
+
+## Webhook Classifier Action
+
+Use the `webhook` action in a custom workflow to run arbitrary classification or tagging logic in any language out-of-process over HTTP:
+
+```yaml
+$schema: https://bitmagnet-ng.github.io/schemas/classifier-1.0.json
+workflows:
+  custom:
+    - run_workflow: default
+    - if_else:
+        condition: "result.contentType == contentType.unknown"
+        if_action:
+          webhook:
+            url: "http://classifier-helper:8080/classify"
+            method: POST
+            timeout: 3s
+            on_error: ignore
+            apply_response: true
+```
+
+Global webhook safety settings in `config.yml`:
+
+- `classifier.webhook.timeout` (default: `5s`)
+- `classifier.webhook.max_body_bytes` (default: `65536`)
+- `classifier.webhook.allow_private` (default: `true`)
+- `classifier.webhook.allowed_hosts`: Optional allowlist of permitted webhook hostnames
+
+## External Classifiers (Armiger & Custom HTTP Sidecars)
+
+Use `classify_external` to integrate fast, batched local or remote HTTP classifiers (such as [Armiger](https://github.com/spencernorton/armiger), custom ONNX/Python sidecars, or release-name parsers) directly into the classification pipeline.
+
+Unlike `classify_llm` (which is a slow, rate-limited fallback at the end of the workflow for remaining `unknown` torrents), `classify_external` runs **early** — right after deterministic rules and `parse_video_content`, and **before** TMDB/OMDb/MatchLab lookups and delete rules. That means:
+
+- Tags and content types are persisted atomically in a single workflow pass without out-of-band GraphQL polling or synthetic `/import` re-ingestion
+- Misclassified releases (for example `movie` vs `xxx` or `music`) are corrected or deleted before wasting TMDB requests
+- Extracted titles/years/episodes feed directly into local and TMDB matching when `parse_video_content` could not parse them
+- Fast local classifiers can optionally opt into pre-persistence filtering (`allow_pre_persist: true`) to block malware or unwanted categories before PostgreSQL insertion
+
+### Single-Provider Setup via Environment Variables (Armiger)
+
+When running Armiger alongside **bitmagnet-ng** in Docker, switch Armiger to stateless HTTP mode (`ARMIGER_CONNECTOR_MODE=http`, `ARMIGER_ENABLE_TORZNAB_PROXY=false`) and point `bitmagnet` at it:
+
+```sh
+CLASSIFIER_EXTERNAL_ENABLED=true
+CLASSIFIER_EXTERNAL_NAME=armiger
+CLASSIFIER_EXTERNAL_PROTOCOL=armiger
+CLASSIFIER_EXTERNAL_URL=http://armiger-ultra:8096/v1/bitmagnet/classify
+CLASSIFIER_EXTERNAL_BATCH_SIZE=32
+CLASSIFIER_EXTERNAL_MAX_BATCH_WAIT=100ms
+CLASSIFIER_EXTERNAL_ALLOW_PRE_PERSIST=false
+```
+
+The `armiger` protocol adapter supports both the Armiger Bitmagnet connector batch endpoint (`/v1/bitmagnet/classify`, sending `applyMutations: false` with `torrents` including `files`, `seeders`, and `leechers`, and surfacing `mondrianPassed: false` as `armiger-mondrian-failed`) and the standalone Armiger HTTP server (`/v1/classify`, also surfacing `junk: "junk"` as `armiger-junk` and deleting `disguised_executable: true`). It automatically emits `remove_tag_prefixes: ["armiger-"]` so stale `armiger-*` tags (such as viability transitions) are replaced cleanly on reprocess.
+
+External providers also support:
+
+- `delete_tags` (env `CLASSIFIER_EXTERNAL_DELETE_TAGS`): Automatically delete/pre-block any torrent receiving a matching tag (for example `armiger-mondrian-failed,armiger-junk`).
+- `replace_tag_prefixes` (env `CLASSIFIER_EXTERNAL_REPLACE_TAG_PREFIXES`): Replace existing tags matching the given prefix(es) when a provider classifies successfully without error.
+
+### Multi-Provider Configuration (`config.yml`)
+
+Configure multiple external classifiers in execution order under `classifier.external.providers`:
+
+```yaml
+classifier:
+  external:
+    timeout: 5s
+    batch_size: 32
+    max_batch_wait: 100ms
+    max_concurrent_requests: 4
+    allow_private: true
+    providers:
+      - name: armiger
+        protocol: armiger
+        url: http://armiger-ultra:8096/v1/bitmagnet/classify
+        allow_pre_persist: true
+        overwrite_content_type: true
+        overwrite_base_title: false
+      - name: custom_parser
+        protocol: bitmagnet
+        url: http://custom-classifier:8080/classify
+        api_key: optional-bearer-token
+        min_confidence: 0.7
+        on_error: ignore
+```
+
+Supported protocols:
+
+- `bitmagnet` (default): Batched JSON protocol (`{"items": [{"index": 0, "torrent": ..., "classification": ...}]}` -> `{"results": [{"index": 0, ...}]}`), also accepting a flat single-object response when `batch_size: 1`.
+- `armiger`: Native adapter for Armiger `/v1/bitmagnet/classify` (batched) and `/v1/classify` (single-item).
+- `webhook`: Single-item legacy webhook request/response shape.
+
+### Workflow Action (`classify_external`)
+
+The core workflow runs all enabled external classifiers automatically when `flags.external_classifiers_enabled` is `true`. In custom workflows, `classify_external` supports three forms:
+
+```yaml
+workflows:
+  custom:
+    - classify_external # run all configured providers in order
+    - classify_external: armiger # run a specific named provider
+    - classify_external:
+        provider: custom_parser
+        on_error: ignore
+        min_confidence: 0.75
+        overwrite_content_type: true
+        overwrite_base_title: false
+        allow_pre_persist: false
+```
+
+### Standard `bitmagnet` Batch Request & Response Contract
+
+Each `POST` request with `protocol: bitmagnet` sends:
+
+```json
+{
+  "items": [
+    {
+      "index": 0,
+      "torrent": {
+        "info_hash": "0123456789abcdef0123456789abcdef01234567",
+        "name": "Example.Movie.2024.1080p.mkv",
+        "base_name": "Example.Movie.2024.1080p",
+        "size": 2000000000,
+        "files_status": "single",
+        "extension": "mkv",
+        "seeders": 42,
+        "leechers": 5
+      },
+      "classification": {
+        "content_type": "movie",
+        "base_title": "Example Movie",
+        "year": 2024
+      }
+    }
+  ]
+}
+```
+
+Respond with `{"results": [...]}` containing any subset of fields to apply per index:
+
+```json
+{
+  "results": [
+    {
+      "index": 0,
+      "content_type": "movie",
+      "base_title": "Example Movie",
+      "year": 2024,
+      "episodes": "S01E01",
+      "languages": ["en"],
+      "add_tags": ["verified-release"],
+      "remove_tags": ["needs-review"],
+      "remove_tag_prefixes": ["custom-prefix-"],
+      "delete": false,
+      "unmatched": false,
+      "confidence": 0.95
+    }
+  ]
+}
+```
+
+## Optional AI / LLM Fallback Classifier
+
+**bitmagnet-ng** includes an opt-in `classify_llm` action that calls any OpenAI-compatible chat completions endpoint (including local Ollama instances). In the core workflow, it runs **only** as a fallback on unclassified (`unknown`) or low-confidence torrents — never on the hot path of every crawled torrent.
+
+```yaml
+classifier:
+  llm:
+    enabled: true
+    base_url: http://localhost:11434/v1
+    api_key: ""
+    model: llama3.2
+    min_confidence: 0.7
+    batch_size: 8
+    max_batch_wait: 250ms
+    max_concurrent_requests: 2
+    rate_limit: 500ms
+    timeout: 30s
+```
+
+## Practical Examples
+
+### Auto-Delete Specific Content Types
+
+```yaml
+flags:
+  delete_content_types:
+    - comic
+    - software
+    - xxx
+```
+
+To auto-delete adult content quickly via environment variable:
+
+```sh
+CLASSIFIER_DELETE_XXX=true
+```
+
+### Auto-Delete by Banned Keywords
+
+```yaml
+keywords:
+  banned:
+    - my-banned-keyword
+```
+
+### Add Custom Tags by File Extension & Keyword
+
+```yaml
+$schema: https://bitmagnet-ng.github.io/schemas/classifier-1.0.json
+extensions:
+  interesting_documents:
+    - doc
+    - docx
+    - pdf
+keywords:
+  interesting_documents:
+    - manual
+    - handbook
+workflows:
+  custom:
+    - run_workflow: default
+    - if_else:
+        condition: "torrent.files.filter(f, f.extension in extensions.interesting_documents && f.basePath.matches(keywords.interesting_documents)).size() > 0"
+        if_action:
+          add_tag: interesting-documents
+```
+
+Activate the custom workflow with `CLASSIFIER_WORKFLOW=custom` (or `classifier.workflow: custom`).
+
+To apply classifier changes to existing torrents, see [Reprocess & Reclassify](/guides/reprocess-reclassify).
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/guides/endpoints | Markdown: https://bitmagnet-ng.github.io/guides/endpoints.md -->
+# Endpoints
+> HTTP endpoints exposed by bitmagnet-ng
+
+# Endpoints
+
+**bitmagnet-ng** exposes the following HTTP endpoints on `http_server.local_address` (default `:3333`). If `http_server.base_path` is set (for example `/bitmagnet`), all routes are served beneath that prefix.
+
+| Endpoint         | Option Key   | Description                                                                                       |
+| ---------------- | ------------ | ------------------------------------------------------------------------------------------------- |
+| `/`              | `webui`      | Redirects to `/webui/`                                                                            |
+| `/webui`         | `webui`      | Main Web UI application                                                                           |
+| `/graphql`       | `graphql`    | GraphQL API and interactive GraphiQL playground                                                   |
+| `/torznab/*`     | `torznab`    | Torznab API for Prowlarr, Sonarr, Radarr, and compatible apps                                     |
+| `/feeds/:slug`   | `feeds`      | Custom RSS/Atom feeds backed by [Saved Searches](/guides/text-search#saved-searches-custom-feeds) |
+| `/import`        | `import`     | Batch torrent import endpoint (`POST /import`, async status via `GET /import/:id`)                |
+| `/auth/logout`   | _(auth)_     | Revokes the presented Bearer JWT session token (`POST /auth/logout` -> `204 No Content`)          |
+| `/metrics`       | `prometheus` | Prometheus metrics endpoint                                                                       |
+| `/debug/pprof/*` | `pprof`      | Go pprof profiling endpoints (opt-in; disabled by default)                                        |
+| `/status`        | `status`     | Health check and worker status endpoint                                                           |
+
+## Enabling or Disabling Endpoints
+
+Control which HTTP components are mounted via `http_server.options` (default `["*"]`):
+
+- Every standard component above except `pprof` is included in `"*"`.
+- To enable `pprof`: `HTTP_SERVER_OPTIONS=*,pprof` or `http_server.options: ["*", "pprof"]`.
+- To disable a specific component: prefix it with `-`, for example `HTTP_SERVER_OPTIONS=*,-prometheus,-import`.
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/guides/ingestion | Markdown: https://bitmagnet-ng.github.io/guides/ingestion.md -->
+# Ingestion: Prowlarr, RSS & Import
+> Ingesting torrents via bi-directional Prowlarr crawling, built-in RSS polling, and the /import API
+
+# Ingestion: Prowlarr, RSS & Import
+
+In addition to passive DHT crawling, **bitmagnet-ng** supports three active ingestion methods:
+
+1. **Bi-directional Prowlarr crawler** (`prowlarr_crawler` worker)
+2. **Built-in RSS / Atom feed poller** (`rss_poller` worker, configurable in the Web UI)
+3. **Structured HTTP `/import` API** (synchronous or asynchronous batches with file lists and optional DHT metadata fetching)
+
+---
+
+## Bi-Directional Prowlarr Crawler
+
+While Prowlarr can query **bitmagnet-ng** as a Torznab indexer, **bitmagnet-ng** can also crawl indexers configured inside Prowlarr to ingest releases automatically.
+
+Enable the `prowlarr_crawler` worker and configure `prowlarr.*`:
+
+```yaml
+prowlarr:
+  enabled: true
+  url: http://prowlarr:9696
+  api_key: your-prowlarr-api-key
+  poll_interval: 15m
+  limit: 100
+  rate_limit: 1s
+  skip_bitmagnet_self: true
+  fetch_metadata: true
+  # Optional scoping:
+  indexer_ids: []
+  exclude_indexer_ids: []
+  categories: []
+```
+
+Key behaviors:
+
+- `prowlarr.skip_bitmagnet_self` (default: `true`) prevents feedback loops if **bitmagnet-ng** is also registered as an indexer in Prowlarr.
+- `prowlarr.fetch_metadata` (default: `true`) queues BEP 9 metadata fetching for bare infohashes/magnets when file lists are not available from the indexer.
+- Includes a per-indexer download circuit breaker, magnet redirect handling, and an on-demand **Sync Now** trigger in the Web UI dashboard.
+
+---
+
+## Built-In RSS Feed Poller
+
+The `rss_poller` worker polls configured RSS and Atom torrent feeds on a schedule and ingests discovered `.torrent` links and magnet URIs.
+
+- Manage feeds directly in the Web UI under **Dashboard -> Feeds** (create, edit, enable/disable, test URL, and trigger immediate poll).
+- Global limits and safety settings live under `rss.*`:
+
+```yaml
+rss:
+  enabled: true
+  tick_interval: 1m
+  default_timeout: 30s
+  allow_private: false
+  max_feed_bytes: 10485760
+  max_torrent_bytes: 10485760
+```
+
+Set `rss.allow_private: true` only if you intentionally poll feeds hosted on private/LAN IP addresses.
+
+---
+
+## HTTP `/import` Endpoint
+
+`POST /import` accepts newline-delimited JSON (NDJSON) conforming to [import-1.0.json](https://bitmagnet-ng.github.io/schemas/import-1.0.json) (with [import-0.1.json](https://bitmagnet-ng.github.io/schemas/import-0.1.json) preserved as a compatibility alias).
+
+### Supported Fields
+
+Each JSON object requires `source` plus either `infoHash` (40-char hex) or `magnetUri`:
+
+```json
+{
+  "source": "my-archive",
+  "infoHash": "0123456789abcdef0123456789abcdef01234567",
+  "name": "Example.Movie.2024.1080p.BluRay.x265.mkv",
+  "size": 1500000000,
+  "files": [
+    { "path": "Example.Movie.2024.1080p.BluRay.x265.mkv", "size": 1500000000 }
+  ],
+  "tags": ["1080p", "bluray"],
+  "seeders": 12,
+  "leechers": 3,
+  "contentType": "movie",
+  "contentSource": "imdb",
+  "contentId": "tt1234567",
+  "publishedAt": "2024-05-01T12:00:00Z",
+  "fetchMetadata": false
+}
+```
+
+- **File lists:** Supply `files` (`[{ "path", "size" }]`) directly; `size` is computed automatically when omitted.
+- **Bare infohashes / magnets:** Set `"fetchMetadata": true` when omitting `files` (or `name`) to enqueue asynchronous BEP 9 metadata fetching from DHT peers.
+- **Async batch mode:** Pass `?async=true` on `POST /import` to receive `202 Accepted` with a batch ID, then poll `GET /import/:id` for live progress and error counts.
+
+### Example: Importing the RARBG SQLite Backup
+
+::: tip Configure TMDB before large imports
+Configure a personal `tmdb.api_key` (or set `tmdb.enabled: false`) before importing hundreds of thousands of records so the classification queue is not throttled to 1 req/s.
+:::
+
+Save the following query as `rarbg-import.sql`:
+
+```sql
+select
+  hash as infoHash,
+  title as name,
+  size,
+  case
+    when cat like 'ebooks%' then 'ebook'
+    when cat like 'games%' then 'game'
+    when cat like 'movies%' then 'movie'
+    when cat like 'tv%' then 'tv_show'
+    when cat like 'music%' then 'music'
+    when cat like 'software%' then 'software'
+    when cat = 'xxx' then 'xxx'
+  end as contentType,
+  case
+    when cat like '%_4k' then 'V2160p'
+    when cat like '%_720' then 'V720p'
+    when cat like '%_SD' then 'V480p'
+  end as videoResolution,
+  case when cat like '%_bd_%' then 'BluRay' end as videoSource,
+  case
+    when cat like '%_bd_full' then 'BRDISK'
+    when cat like '%_bd_remux' then 'REMUX'
+  end as videoModifier,
+  case
+    when cat like '%_av1%' then 'AV1'
+    when cat like '%_x264%' then 'x264'
+    when cat like '%_x265%' then 'x265'
+    when cat like '%_xvid%' then 'XviD'
+  end as videoCodec,
+  case when cat like '%_3D' then 'V3D' end as video3D,
+  imdb,
+  (substr(dt, 0, 11) || 'T' || substr(dt, 12) || '.000Z') as publishedAt
+from items
+where cat != 'xxx'
+order by infoHash
+```
+
+Pipe the results through `jq` into `/import`:
+
+```sh
+sqlite3 -json -batch /path/to/rarbg_db.sqlite "$(cat rarbg-import.sql)" \
+  | jq -c '.[] | . * { source: "rarbg" } | . + if .imdb != null then { contentSource: "imdb", contentId: .imdb } else {} end | del(.imdb) | del(..|nulls)' \
+  | curl -H "Content-Type: application/json" --data-binary @- http://localhost:3333/import
+```
+
+If authentication is enabled, add `-H "X-Api-Key: <your-api-key>"`.
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/guides/observability-telemetry | Markdown: https://bitmagnet-ng.github.io/guides/observability-telemetry.md -->
+# Observability & Telemetry
+> Prometheus metrics, Grafana dashboards, structured logs, and Go pprof profiling in bitmagnet-ng
+
+# Observability & Telemetry
+
+## Prometheus & Grafana Stack
+
+**bitmagnet-ng** exposes Prometheus metrics at `/metrics` and ships with ready-to-use observability configurations in the repository:
+
+- See the optional observability services in [docker-compose.yml](https://github.com/bitmagnet-ng/bitmagnet-ng/blob/main/docker-compose.yml)
+- See Grafana, Prometheus, Loki, and Pyroscope configuration files and provisioned dashboards in [observability/](https://github.com/bitmagnet-ng/bitmagnet-ng/tree/main/observability)
+
+![Grafana dashboard](/images/grafana-1.png)
+
+Included observability components:
+
+- [Grafana](https://grafana.com/oss/grafana/) — Dashboards and visualization
+- [Grafana Alloy](https://grafana.com/docs/alloy/latest/) — Metrics and log collection (configured via `observability/grafana-alloy.config.alloy`)
+- [Prometheus](https://prometheus.io/) — Time-series metrics storage
+- [Loki](https://grafana.com/oss/loki/) — Log aggregation (pairs with `log.file_rotator.enabled: true` or `log.json: true`)
+- [Pyroscope](https://pyroscope.io/) — Continuous profiling
+- [Postgres exporter](https://github.com/prometheus-community/postgres_exporter) — PostgreSQL metrics
+
+## Profiling with `pprof`
+
+**bitmagnet-ng** can expose Go [`net/http/pprof`](https://pkg.go.dev/net/http/pprof) endpoints at `/debug/pprof/*`.
+
+Because profiling endpoints can expose sensitive runtime information, `pprof` is **disabled by default** and excluded from the wildcard `http_server.options: ["*"]`.
+
+To opt in, explicitly include `pprof`:
+
+```sh
+HTTP_SERVER_OPTIONS=*,pprof
+```
+
+Or in `config.yml`:
+
+```yaml
+http_server:
+  options:
+    - "*"
+    - pprof
+```
+
+Once enabled, collect profiles with `go tool pprof`:
+
+```sh
+go tool pprof http://localhost:3333/debug/pprof/heap
+```
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/guides/reprocess-reclassify | Markdown: https://bitmagnet-ng.github.io/guides/reprocess-reclassify.md -->
+# Reprocess & Reclassify
+> Reprocessing and reclassifying indexed torrents in bitmagnet-ng
+
+# Reprocess & Reclassify Torrents
+
+When you update classifier rules, enable new metadata providers (such as OMDb, MatchLab, ThePornDB, or LLM fallback), or upgrade **bitmagnet-ng**, you can reprocess existing torrents to refresh their classification and metadata records.
+
+## How Processing Works
+
+Newly discovered or imported torrents enter the PostgreSQL job queue and are processed asynchronously:
+
+1. The classifier determines content type, release attributes, and tags (and runs any configured webhooks or LLM fallback).
+2. Local and external metadata providers attach content records (movies, TV shows, etc.).
+3. The full-text search index and `torrent_contents` record are updated.
+
+## Reprocess Individual or Bulk Torrents
+
+- **Single torrent:** Open the **Classification** tab on any torrent detail view in the Web UI to reprocess that torrent immediately.
+- **Bulk search results:** Use the bulk actions bar in Torrent Search to enqueue reprocessing for selected rows or all torrents matching your current search filters.
+
+Available classification options:
+
+- **Match content by local search:** Query existing local `content` rows before making external API calls.
+- **Match content by external API search:** Allow calls to configured external APIs (TMDB, OMDb, MatchLab, ThePornDB). Existing metadata is preserved unless forced to rematch.
+- **Force rematch of already matched content:** Ignore previous content matches and reclassify from scratch.
+
+## Enqueue a Batch Reprocess from the Admin Dashboard
+
+In the Web UI **Dashboard**, open **Enqueue torrent processing batch** to reprocess part or all of your catalog:
+
+![Enqueue torrent processing batch](/images/webui-reprocess.png)
+
+Options include:
+
+- **Purge queue jobs:** Clear existing queued jobs before enqueuing a full batch.
+- **Match content by local search / external API search / force rematch**
+- **Process orphaned torrents only:** Target only torrents without an existing `torrent_contents` record.
+- **Content types:** Restrict reprocessing to specific content types (for example `unknown` torrents after enabling the LLM fallback classifier).
+
+You can also enqueue reprocessing from the CLI:
+
+```sh
+bitmagnet reprocess --help
+```
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/guides/servarr-integration | Markdown: https://bitmagnet-ng.github.io/guides/servarr-integration.md -->
+# Servarr & BitTorrent Clients
+> Connect bitmagnet-ng to Prowlarr, Sonarr, Radarr, qBittorrent, and Transmission via Torznab profiles, season-pack prioritization, and send-to-client actions.
+
+# Servarr & BitTorrent Clients
+
+## Torznab / Servarr Integration
+
+**bitmagnet-ng** exposes a Torznab API at `/torznab` compatible with [Prowlarr](https://prowlarr.com/), Sonarr, Radarr, Readarr, Lidarr, and other \*arr applications.
+
+### Adding bitmagnet-ng to Prowlarr
+
+1. Open Prowlarr, click **Add Indexer**, and select **Generic Torznab**.
+
+   ![Prowlarr Add Indexer](/images/prowlarr-1.png)
+
+2. Set the URL to `http://bitmagnet:3333/torznab` (assuming Prowlarr shares the Docker network; otherwise use your reachable host and optional `http_server.base_path`).
+3. If [Authentication](/setup/authentication) is enabled, enter a generated user API key in the **API Key** field.
+4. Click **Test** and save.
+
+   ![Prowlarr configure bitmagnet](/images/prowlarr-2.png)
+
+### Torznab Enhancements & Profiles
+
+**bitmagnet-ng** includes several Torznab improvements over upstream:
+
+- Valid `<link>` tags, `<comments>` links, and Web UI torrent permalinks (configure `torznab.external_url` so `<comments>` points at your external URL)
+- Daily episode `MM/dd` query support
+- Optimized IMDb/TMDB ID-search queries
+- Configurable named Torznab profiles (`torznab.profiles`) with season-pack prioritization (`packs_first`), compound tag/seeder filtering (`tags`, `required_tags`, `excluded_tags`, `min_seeders`), native unlinked ID-search fallback (`fallback_title_search`), and optional `<torznab:attr name="tag">` output (`include_tags`)
+
+```yaml
+torznab:
+  external_url: https://bitmagnet.example.com
+  profiles:
+    - id: packs
+      packs_first: true
+    - id: clean
+      required_tags:
+        - armiger-viability-alive-viable
+      excluded_tags:
+        - armiger-mondrian-failed
+        - armiger-dub-raw-or-vernacular
+      tags:
+        - armiger-lang-english
+        - armiger-eng-subs
+      min_seeders: 1
+      fallback_title_search: true
+      include_tags: false
+```
+
+Profile filter fields:
+
+- `tags`: OR filter — torrent must match at least one listed tag.
+- `required_tags`: AND filter — torrent must carry every listed tag.
+- `excluded_tags`: NOT filter — torrent must carry none of the listed tags.
+- `min_seeders`: Minimum denormalized seeder count required in `torrent_contents`.
+- `fallback_title_search`: On ID queries (`imdbid`/`tmdbid`/`tvdbid`) returning fewer than `limit` items, query unlinked torrents by canonical title/year/`SxxExx` and promote matching `Unknown` (`8000`) items to the target category.
+- `include_tags`: Emit sorted `<torznab:attr name="tag" value="..."/>` elements on each `<item>`.
+
+---
+
+## Direct BitTorrent Client Integrations
+
+You can send individual or bulk-selected torrents directly from the **bitmagnet-ng** Web UI (or GraphQL API) to **qBittorrent** or **Transmission**.
+
+### qBittorrent
+
+```yaml
+bittorrent:
+  timeout: 15s
+  qbittorrent:
+    enabled: true
+    url: http://qbittorrent:8080
+    username: admin
+    password: your-password
+    category: bitmagnet
+    save_path: ""
+    paused: false
+```
+
+### Transmission
+
+```yaml
+bittorrent:
+  transmission:
+    enabled: true
+    url: http://transmission:9091/transmission/rpc
+    username: transmission
+    password: your-password
+    download_dir: ""
+    paused: false
+```
+
+Once configured, configured clients appear in the Web UI action menus and bulk action bar, and you can test connectivity via GraphQL (`bittorrentTestClient`) or the Web UI.
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/guides/tech-stack | Markdown: https://bitmagnet-ng.github.io/guides/tech-stack.md -->
+# Tech Stack & Architecture
+> Technology stack, design decisions, and BitTorrent protocol specifications behind bitmagnet-ng
+
+# Tech Stack & Architecture
+
+## PostgreSQL
+
+PostgreSQL is the sole supported database backend. **bitmagnet-ng** relies deeply on PostgreSQL-specific capabilities:
+
+- `tsvector` and GIN full-text search indexes
+- `EXPLAIN`-based budgeted counts for fast large-table pagination
+- `pg_largeobject` storage for bloom filters
+- Concurrent job-queue locking (`SKIP LOCKED`)
+
+Because of these dependencies, SQLite is explicitly out of scope.
+
+## Go Backend
+
+The backend is implemented in Go (`github.com/bitmagnet-ng/bitmagnet-ng`) with native modular `fx` packages:
+
+- [anacrolix/torrent](https://github.com/anacrolix/torrent) & `anacrolix/dht` — BitTorrent & DHT primitives
+- [uber-go/fx](https://uber-go.github.io/fx/) — Dependency injection and worker lifecycle management
+- [gin](https://gin-gonic.com/) — HTTP server routing
+- [goose](https://pressly.github.io/goose/) — Forward-compatible PostgreSQL migrations
+- [gorm](https://gorm.io/) & `pgx/v5` — Database access and code-generated DAOs
+- [gqlgen](https://gqlgen.com/) — Schema-first GraphQL server
+- [cel-go](https://github.com/google/cel-go) — Common Expression Language runtime for classifier rules
+- [urfave/cli](https://cli.urfave.org/) — CLI framework
+- [uber-go/zap](https://github.com/uber-go/zap) — Structured logging
+
+## Web UI
+
+The Web UI is built with **React 19 + Vite + TypeScript + Tailwind CSS v4 + shadcn/ui + TanStack (Router, Query, Table)**, compiled as static assets with [Bun](https://bun.sh/) into `webui/dist`, and embedded directly into the Go binary via `go:embed`, served by Gin under `/webui` (with automatic `<base href>` rewriting when `http_server.base_path` is set).
+
+- **GraphQL:** Typed operations generated from `graphql/` via `@graphql-codegen/cli` (`typed-document-node`) and fetched via TanStack Query.
+- **Charts:** [Recharts](https://recharts.org/) styled with Tailwind CSS theme variables for torrent and queue metrics.
+- **i18n:** [i18next](https://www.i18next.com/) + `react-i18next` supporting all 15 translation locales (including RTL layout for Arabic).
+- **Testing:** [Vitest](https://vitest.dev/) + React Testing Library.
+
+## Extensibility
+
+**bitmagnet-ng** stays on native Go modules rather than introducing a WASM runtime host, combining:
+
+- Declarative YAML + CEL classifier workflows
+- Out-of-process HTTP `webhook` classifier actions
+- Optional OpenAI-compatible / Ollama `classify_llm` fallback classification
+
+## Development Tooling
+
+- **Taskfile:** Common build, test, lint, and codegen tasks live in `Taskfile.yml`.
+- **Nix dev shell:** `flake.nix` provides a reproducible development environment (`nix develop`).
+- **CI:** GitHub Actions runs Go tests, `golangci-lint`, Prettier, Web UI tests/lint, codegen drift checks, CodeQL, GHCR multi-arch container builds, and VitePress GitHub Pages deploys.
+
+## BitTorrent & DHT Specifications
+
+The DHT crawler implements and builds on:
+
+- [BEP 5: DHT Protocol](https://www.bittorrent.org/beps/bep_0005.html)
+- [BEP 9: Extension for Peers to Send Metadata Files](https://www.bittorrent.org/beps/bep_0009.html)
+- [BEP 10: Extension Protocol](https://www.bittorrent.org/beps/bep_0010.html)
+- [BEP 33: DHT Scrapes](https://www.bittorrent.org/beps/bep_0033.html)
+- [BEP 51: DHT Infohash Indexing](https://www.bittorrent.org/beps/bep_0051.html)
+- [Kademlia: A Peer-to-Peer Information System Based on the XOR Metric](https://pdos.csail.mit.edu/~petar/papers/maymounkov-kademlia-lncs.pdf)
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/guides/text-search | Markdown: https://bitmagnet-ng.github.io/guides/text-search.md -->
+# Text Search & Saved Searches
+> Search syntax, field-scoped queries, numeric filters, bulk actions, and custom feeds in bitmagnet-ng
+
+# Text Search & Saved Searches
+
+**bitmagnet-ng** uses PostgreSQL full-text search paired with faceted filtering, numeric range constraints, matched-file highlighting, and saved search feeds.
+
+## Text Search Operators
+
+### Quotes (Exact Phrase)
+
+Unquoted terms match records containing all terms in any order. Wrap terms in quotes to require exact order:
+
+- `"fat cats and sad rats"` matches that exact phrase
+- `"steamboat willie" 1928` matches the phrase along with the year `1928`
+
+### Followed By (`.`)
+
+The `.` operator specifies word order without quotes: `apple . orange` matches records where `apple` is followed by `orange`.
+
+### OR (`|`)
+
+`apple | orange` matches records containing either `apple` or `orange`.
+
+### Negation (`!`)
+
+`orange !apple` matches records containing `orange` and excluding `apple`.
+
+### Wildcard Suffix (`*`)
+
+`appl*` matches terms starting with `appl` (`apple`, `application`, `appliance`). Wildcards apply as suffixes only.
+
+### Parentheses
+
+Group operators to control precedence, for example `"banana split" | (apple !toffee)`.
+
+### Normalization & Forgiving Parsing
+
+Search is case-insensitive and ASCII-normalized (for example `cafe` matches `café`, and simplified/traditional Chinese variants normalize consistently). Unclosed quotes or incomplete operators are handled gracefully rather than throwing syntax errors.
+
+## Field-Scoped Search, Partial Match & Matched Files
+
+In the Web UI and GraphQL API, searches can target specific fields and display which torrent files matched your query:
+
+- **Search scopes:** Restrict queries to torrent names, file paths, or full combined metadata, with optional partial-match search mode.
+- **Matched file names:** Search results highlight matching file paths directly inside each result row so multi-file releases are easy to verify without expanding every file list.
+
+## Numeric Range Filters & Sort Persistence
+
+Beyond categorical facets (content type, source, language, resolution, video source, codec, tags), **bitmagnet-ng** supports numeric range filters in both the Web UI and GraphQL API:
+
+- **Size range** (min/max bytes)
+- **Seeders range** (min/max seeders)
+- **Published / first-seen date range**
+
+The Web UI also persists your selected **Order by** sort preference across sessions.
+
+## Bulk Actions & On-Demand Peer Refresh
+
+- **Cross-page bulk actions:** Apply tag additions/removals, reprocessing, deletion, or send-to-BitTorrent-client actions across **all results matching the current search**, not just the visible page.
+- **On-demand peer refresh:** Trigger an immediate BEP 33 scrape refresh for selected torrents and inspect `peersUpdatedAt` timestamps directly in the Web UI.
+
+## Saved Searches & Custom Feeds
+
+Any search query and filter combination can be saved as a **Saved Search** in the Web UI (or via GraphQL):
+
+- Re-run saved searches in one click from the Web UI.
+- Optionally expose a saved search as a custom RSS feed at `/feeds/:slug` (enabled by the `feeds` HTTP server option).
+- When authentication is enabled, feed endpoints accept API keys via `?apikey=<key>` or `X-Api-Key` headers.
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/external-resources | Markdown: https://bitmagnet-ng.github.io/external-resources.md -->
+# External Resources
+> Community-developed tools, guides, and packages compatible with bitmagnet and bitmagnet-ng
+
+# External Resources
+
+Community members have created the following third-party resources, guides, and packages. Note that these are maintained independently of the **bitmagnet-ng** project (and some may still reference upstream `ghcr.io/bitmagnet-io/bitmagnet` — simply substitute `ghcr.io/bitmagnet-ng/bitmagnet-ng` when using `bitmagnet-ng`):
+
+- **Arch Linux AUR:** `bitmagnet-git` maintained by [@davispuh](https://github.com/davispuh) on the [AUR](https://aur.archlinux.org/packages/bitmagnet-git)
+- **Synology NAS Guide:** [bitmagnet in Container Manager on a Synology NAS](https://drfrankenstein.co.uk/bitmagnet-in-container-manager-on-a-synology-nas/) by [@DrFrankensteinUK](https://github.com/DrFrankensteinUK)
+- **Unraid Guide:** [bitmagnet-unraid](https://github.com/DyonR/bitmagnet-unraid) by [@DyonR](https://github.com/DyonR)
+- **Magnetico Migration Scripts:** [magnetico2bitmagnet](https://github.com/DyonR/magnetico2bitmagnet) by [@DyonR](https://github.com/DyonR)
+- **Proxmox VE Helper Script:** [ProxmoxVE Community Script for bitmagnet](https://community-scripts.github.io/ProxmoxVE/scripts?id=bitmagnet)
+
+Have a guide, template, or tool for **bitmagnet-ng**? Open a pull request against [docs/external-resources.md](https://github.com/bitmagnet-ng/bitmagnet-ng/blob/main/docs/external-resources.md).
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/faq | Markdown: https://bitmagnet-ng.github.io/faq.md -->
+# FAQ
+> Frequently asked questions about bitmagnet-ng, upstream bitmagnet migration, VPN/Gluetun setup, PostgreSQL requirements, DHT scraping, and classification.
+
+# Frequently Asked Questions
+
+## What is the relationship between bitmagnet-ng and bitmagnet?
+
+**bitmagnet-ng** is a community-maintained, drop-in continuation of [bitmagnet-io/bitmagnet](https://github.com/bitmagnet-io/bitmagnet) under the same MIT license. It consolidates stalled community PRs, stability and networking fixes from downstream forks, and roadmap features (authentication, Prowlarr crawler, RSS poller, BitTorrent clients, LLM/webhook classification, incremental export/restore) while keeping the `bitmagnet` binary name, CLI flags, environment variables, HTTP routes, and forward-compatible PostgreSQL migrations.
+
+## Does bitmagnet-ng download or distribute copyrighted files?
+
+No. **bitmagnet-ng** never downloads or seeds torrent payload data. It only indexes torrent **metadata** (infohash, name, file list, sizes, and scrape counts). Pre-persistence filtering and banned-keyword rules also drop deceptive malware, size-bait scams, and harmful content before storage.
+
+## Should I run bitmagnet-ng behind a VPN?
+
+Yes, running behind a VPN (such as Gluetun in Docker) is recommended whenever the DHT crawler is enabled, as metadata requests communicate directly with public BitTorrent peers.
+
+## Can I expose bitmagnet-ng beyond localhost?
+
+**bitmagnet-ng** is designed primarily for self-hosted personal or small-group use. If you expose it over a network or reverse proxy, enable [Authentication & Access Control](/setup/authentication) (either built-in users/API keys or reverse-proxy SSO headers) and configure `http_server.base_path` if hosting under a subpath.
+
+## What are the system requirements?
+
+Plan for at least 300 MB RAM for **bitmagnet-ng** and 1 GB+ RAM for PostgreSQL on fast SSD storage. Storage usage depends on crawl volume and `dht_crawler.save_files_threshold` (roughly ~50–60 GB per 10 million torrents after the `torrent_files` primary-key compaction). You can enforce a hard disk cap using `dht_crawler.db_size_limit` and optional automatic pruning (`dht_crawler.db_prune_on_limit: true`).
+
+## I started bitmagnet-ng and don't see torrents right away. What should I check?
+
+Check the health indicator in the Web UI toolbar first to verify that PostgreSQL, the queue server, and the DHT crawler are healthy:
+
+![Web UI health check screenshot](/images/webui-health-check.png)
+
+Common causes:
+
+- **Query cache:** Search results are cached for up to 10 minutes (`gorm_cache.ttl`); click the refresh button in the Web UI to bust the cache.
+- **Networking / VPN / Firewall:** Ensure UDP and TCP port `3334` (or your configured `dht_server.port`) can reach the internet through your firewall or VPN.
+- **TMDB rate limits or regional blocks:** Configure a personal `tmdb.api_key` or set `tmdb.enabled: false` if TMDB is unreachable.
+- **Queue backlog:** Inspect the Web UI Dashboard to check pending, processed, and failed queue jobs.
+
+## Why does the UI show an approximate count (`~`)?
+
+Counting millions of rows accurately in PostgreSQL is expensive. **bitmagnet-ng** uses a budgeted count strategy: when PostgreSQL's query planner estimates the exact count exceeds the cost budget, it returns the planner estimate prefixed with `~`.
+
+## How are seeder and leecher counts obtained?
+
+The DHT crawler uses [BEP 33 scrape requests](https://www.bittorrent.org/beps/bep_0033.html) for approximate swarm counts. You can also trigger an on-demand peer refresh for individual or selected torrents in the Web UI and see when counts were last refreshed (`peersUpdatedAt`).
+
+## Can I index specific torrents instead of waiting for random DHT discovery?
+
+Yes. Use any of the active ingestion mechanisms described in [Ingestion: Prowlarr, RSS & Import](/guides/ingestion):
+
+- Bi-directional **Prowlarr crawler**
+- Built-in **RSS feed poller**
+- **`POST /import`** (including bare infohashes or magnet URIs with `"fetchMetadata": true`)
+
+## Many torrents appear as "Unknown". How can I improve classification?
+
+1. Ensure `tmdb.api_key` is configured (and optionally enable `omdb`, `matchlab`, or `theporndb`).
+2. Optionally enable the [AI / LLM fallback classifier](/guides/classifier#optional-ai-llm-fallback-classifier) (OpenAI-compatible or local Ollama) for `unknown` / low-confidence torrents.
+3. Add custom YAML/CEL rules or a `webhook` action in `classifier.yml`, then [reprocess](/guides/reprocess-reclassify) `unknown` torrents.
+
+## Can I run multiple bitmagnet-ng instances?
+
+Pointing multiple instances at one PostgreSQL database works but increases database contention. Alternatively, run separate instances and synchronize them periodically using [incremental `bitmagnet export` and `bitmagnet restore`](/guides/backup-restore-merge).
+
+---
+
+<!-- Source: https://bitmagnet-ng.github.io/reference/compatibility | Markdown: https://bitmagnet-ng.github.io/reference/compatibility.md -->
+# Compatibility & Support Policy
+> 1.x Semantic Versioning guarantees, frozen public contracts, and supported PostgreSQL versions for bitmagnet-ng
+
+# Compatibility & Support Policy
+
+**bitmagnet-ng** follows [Semantic Versioning 2.0.0](https://semver.org/). Throughout the `1.x` release line, public contracts and existing database deployments remain backward-compatible across minor and patch upgrades.
+
+## Supported PostgreSQL Versions
+
+**bitmagnet-ng** requires PostgreSQL and officially supports and tests:
+
+- **PostgreSQL 16** (CI-tested, including upgrade path from upstream `v0.10.x`)
+- **PostgreSQL 17** (CI-tested, including upgrade path from upstream `v0.10.x`)
+
+Older PostgreSQL releases that have reached upstream PostgreSQL EOL are not tested in CI. SQLite is explicitly out of scope.
+
+## Public Contracts Guaranteed in 1.x
+
+### Binary, CLI & Environment Configuration
+
+- Binary name: `bitmagnet`
+- Top-level CLI commands and documented flags (`worker`, `reprocess`, `process`, `export`, `restore`, `auth`, `classifier`, `config`, `--help`, `--version`)
+- XDG configuration and data paths (`~/.config/bitmagnet`, `~/.local/share/bitmagnet`)
+- Documented configuration keys (`config.yml` and corresponding uppercase environment variables)
+
+### HTTP Endpoints & Reverse-Proxy Routing
+
+All documented HTTP endpoints and `http_server.base_path` prefix rewriting remain stable across `1.x`:
+
+- `/webui` (embedded React Web UI)
+- `/graphql` (GraphQL API and playground)
+- `/torznab` (Torznab XML API)
+- `/feeds/:slug` (Custom Saved Search RSS/Torznab feeds)
+- `/import` (NDJSON batch import and async batch status)
+- `/auth/logout` (Bearer JWT session revocation)
+- `/metrics` (Prometheus metrics)
+- `/status` (JSON health check)
+
+### GraphQL API Evolution
+
+GraphQL schema changes within `1.x` are strictly **additive**. Existing types, query fields, mutation names, and documented input fields will not be removed or renamed incompatibly prior to a major `2.0.0` release.
+
+### JSON Schemas
+
+- **Classifier configuration:** [`classifier-1.0.json`](https://bitmagnet-ng.github.io/schemas/classifier-1.0.json)
+- **Batch import NDJSON:** [`import-1.0.json`](https://bitmagnet-ng.github.io/schemas/import-1.0.json)
+
+Both `0.1` URLs (`classifier-0.1.json`, `import-0.1.json`) and the legacy upstream `https://bitmagnet.io/schemas/classifier-0.1.json` identifier remain published and accepted as compatibility aliases throughout `1.x`.
+
+### Database Migrations & Exports
+
+- All PostgreSQL migrations (`migrations/*.sql`) are strictly forward-only and tested end-to-end from upstream `v0.10.x` (`00020_bloom_filters_large_object.sql`) through current `1.x` schemas.
+- `bitmagnet export` / `bitmagnet restore` NDJSON export formats maintain backward compatibility for restores across `1.x`.
+
+## Deprecation Policy
+
+Any public configuration key, CLI flag, or API field slated for removal in a future `2.0.0` release will first be deprecated in a `1.x` minor release (with release-note notice and compatibility aliases where practical) before removal in `2.0.0`.

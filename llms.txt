@@ -1,0 +1,41 @@
+# bitmagnet-ng
+
+> Self-hosted BitTorrent indexer, dual-stack DHT crawler, content classifier, and torrent search engine with Web UI, GraphQL API, Torznab, Prowlarr, and Servarr stack integration.
+
+- Full documentation bundle: [llms-full.txt](https://bitmagnet-ng.github.io/llms-full.txt)
+- GitHub repository: [https://github.com/bitmagnet-ng/bitmagnet-ng](https://github.com/bitmagnet-ng/bitmagnet-ng)
+- Container image: `ghcr.io/bitmagnet-ng/bitmagnet-ng:latest`
+
+## Overview
+
+- [bitmagnet-ng](https://bitmagnet-ng.github.io/index.md): Self-hosted BitTorrent indexer, dual-stack DHT crawler, content classifier, and torrent search engine with Web UI, GraphQL API, Torznab, Prowlarr, and Servarr stack integration. ([HTML](https://bitmagnet-ng.github.io/))
+
+## Setup
+
+- [Authentication & Access Control](https://bitmagnet-ng.github.io/setup/authentication.md): Built-in users, API keys, RBAC roles, and reverse-proxy header authentication in bitmagnet-ng ([HTML](https://bitmagnet-ng.github.io/setup/authentication))
+- [Configuration](https://bitmagnet-ng.github.io/setup/configuration.md): Configuration options, precedence, networking, and metadata providers for bitmagnet-ng ([HTML](https://bitmagnet-ng.github.io/setup/configuration))
+- [Installation](https://bitmagnet-ng.github.io/setup/installation.md): Install bitmagnet-ng with Docker Compose, PostgreSQL 16 or 17, prebuilt release binaries, or source builds, and migrate from upstream bitmagnet. ([HTML](https://bitmagnet-ng.github.io/setup/installation))
+- [Migrating from bitmagnet to bitmagnet-ng](https://bitmagnet-ng.github.io/setup/migrating-from-bitmagnet.md): Step-by-step drop-in migration guide from upstream bitmagnet-io/bitmagnet to bitmagnet-ng, including Docker Compose upgrades, PostgreSQL compatibility, and key improvements. ([HTML](https://bitmagnet-ng.github.io/setup/migrating-from-bitmagnet))
+
+## Guides
+
+- [Backup, Export & Restore](https://bitmagnet-ng.github.io/guides/backup-restore-merge.md): Incremental NDJSON export/restore and PostgreSQL pg_dump backup, restore, and merge for bitmagnet-ng ([HTML](https://bitmagnet-ng.github.io/guides/backup-restore-merge))
+- [Classifier & Metadata](https://bitmagnet-ng.github.io/guides/classifier.md): Configure YAML/CEL torrent classification rules, scam blocking, TMDB/OMDb/ThePornDB/MatchLab metadata, webhooks, and OpenAI/Ollama LLM fallback. ([HTML](https://bitmagnet-ng.github.io/guides/classifier))
+- [Endpoints](https://bitmagnet-ng.github.io/guides/endpoints.md): HTTP endpoints exposed by bitmagnet-ng ([HTML](https://bitmagnet-ng.github.io/guides/endpoints))
+- [Ingestion: Prowlarr, RSS & Import](https://bitmagnet-ng.github.io/guides/ingestion.md): Ingesting torrents via bi-directional Prowlarr crawling, built-in RSS polling, and the /import API ([HTML](https://bitmagnet-ng.github.io/guides/ingestion))
+- [Observability & Telemetry](https://bitmagnet-ng.github.io/guides/observability-telemetry.md): Prometheus metrics, Grafana dashboards, structured logs, and Go pprof profiling in bitmagnet-ng ([HTML](https://bitmagnet-ng.github.io/guides/observability-telemetry))
+- [Reprocess & Reclassify](https://bitmagnet-ng.github.io/guides/reprocess-reclassify.md): Reprocessing and reclassifying indexed torrents in bitmagnet-ng ([HTML](https://bitmagnet-ng.github.io/guides/reprocess-reclassify))
+- [Servarr & BitTorrent Clients](https://bitmagnet-ng.github.io/guides/servarr-integration.md): Connect bitmagnet-ng to Prowlarr, Sonarr, Radarr, qBittorrent, and Transmission via Torznab profiles, season-pack prioritization, and send-to-client actions. ([HTML](https://bitmagnet-ng.github.io/guides/servarr-integration))
+- [Tech Stack & Architecture](https://bitmagnet-ng.github.io/guides/tech-stack.md): Technology stack, design decisions, and BitTorrent protocol specifications behind bitmagnet-ng ([HTML](https://bitmagnet-ng.github.io/guides/tech-stack))
+- [Text Search & Saved Searches](https://bitmagnet-ng.github.io/guides/text-search.md): Search syntax, field-scoped queries, numeric filters, bulk actions, and custom feeds in bitmagnet-ng ([HTML](https://bitmagnet-ng.github.io/guides/text-search))
+
+## Reference
+
+- [External Resources](https://bitmagnet-ng.github.io/external-resources.md): Community-developed tools, guides, and packages compatible with bitmagnet and bitmagnet-ng ([HTML](https://bitmagnet-ng.github.io/external-resources))
+- [FAQ](https://bitmagnet-ng.github.io/faq.md): Frequently asked questions about bitmagnet-ng, upstream bitmagnet migration, VPN/Gluetun setup, PostgreSQL requirements, DHT scraping, and classification. ([HTML](https://bitmagnet-ng.github.io/faq))
+- [Compatibility & Support Policy](https://bitmagnet-ng.github.io/reference/compatibility.md): 1.x Semantic Versioning guarantees, frozen public contracts, and supported PostgreSQL versions for bitmagnet-ng ([HTML](https://bitmagnet-ng.github.io/reference/compatibility))
+
+## JSON Schemas
+
+- [Classifier Configuration Schema v1.0](https://bitmagnet-ng.github.io/schemas/classifier-1.0.json): JSON Schema for classifier.yml rules, actions, and workflows.
+- [Batch Import Schema v1.0](https://bitmagnet-ng.github.io/schemas/import-1.0.json): JSON Schema for POST /import NDJSON payloads.
